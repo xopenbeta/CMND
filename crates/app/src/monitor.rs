@@ -19,7 +19,7 @@ use gpui::{
     SharedString, StrokeOptions, Styled, TextAlign, TextRun, Window,
 };
 
-use crate::cards::{metric_card, metric_color};
+use crate::cards::{metric_card, metric_color, CARD_BG};
 use crate::chart;
 use crate::settings::{self, Action as SettingsAction, Area, Page, Preferences, FOOTER_HEIGHT};
 use crate::telemetry::{self, Telemetry};
@@ -518,6 +518,20 @@ impl MonitorState {
                 self.track(
                     telemetry::SET_SCALE_TO_USAGE,
                     Some(json!({"enabled": scale})),
+                );
+                if let Some(path) = &self.preferences_path {
+                    if let Err(error) = self.preferences.save(path) {
+                        log::warn!("Could not save CMND settings: {error}");
+                    }
+                }
+            }
+            SettingsAction::SetGrayBackground(enabled) => {
+                if !self.preferences.set_gray_background(enabled) {
+                    return;
+                }
+                self.track(
+                    telemetry::SET_GRAY_BACKGROUND,
+                    Some(json!({"enabled": enabled})),
                 );
                 if let Some(path) = &self.preferences_path {
                     if let Err(error) = self.preferences.save(path) {
@@ -1693,7 +1707,10 @@ impl MonitorState {
             .flex_1()
             .relative()
             .overflow_hidden()
-            .rounded_lg();
+            .rounded_lg()
+            .when(self.preferences.gray_background(), |area| {
+                area.bg(rgb(CARD_BG))
+            });
 
         if !self.has_snapshot {
             return area.child(placeholder("Sampling system metrics..."));
@@ -3909,6 +3926,11 @@ mod tests {
             assert!(state.read_with(&cx, |state, _| state.preferences.scale_to_usage()));
             click(&mut cx, "settings-usage-toggle");
             assert!(!state.read_with(&cx, |state, _| state.preferences.scale_to_usage()));
+            assert!(!state.read_with(&cx, |state, _| state.preferences.gray_background()));
+            click(&mut cx, "settings-background-toggle");
+            assert!(state.read_with(&cx, |state, _| state.preferences.gray_background()));
+            click(&mut cx, "settings-background-toggle");
+            assert!(!state.read_with(&cx, |state, _| state.preferences.gray_background()));
             click(&mut cx, "settings-Cells-2");
             click(&mut cx, "settings-Cards-10");
             state.read_with(&cx, |state, _| {

@@ -5,7 +5,7 @@ use gpui::{
 };
 use std::sync::Arc;
 
-const CARD_BG: u32 = 0xf6f7f9;
+pub(crate) const CARD_BG: u32 = 0xf6f7f9;
 const CARD_BORDER: u32 = 0xe4e7ec;
 const CARD_BG_SELECTED: u32 = 0xeef3fb;
 const CARD_VALUE_TEXT: u32 = 0x111318;

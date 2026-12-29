@@ -68,6 +68,7 @@ pub enum Action {
     SetStyle(CellStyle),
     SetGrayCells(bool),
     SetScaleToUsage(bool),
+    SetGrayBackground(bool),
     Feedback,
     OpenUpdate,
 }
@@ -79,6 +80,7 @@ pub struct Preferences {
     style: CellStyle,
     gray_cells: bool,
     scale_to_usage: bool,
+    gray_background: bool,
 }
 
 impl Default for Preferences {
@@ -89,6 +91,7 @@ impl Default for Preferences {
             style: CellStyle::Default,
             gray_cells: false,
             scale_to_usage: false,
+            gray_background: false,
         }
     }
 }
@@ -162,6 +165,14 @@ impl Preferences {
                     };
                     prefs.scale_to_usage = value;
                 }
+                "gray_background" => {
+                    let value = match value {
+                        "true" => true,
+                        "false" => false,
+                        _ => continue,
+                    };
+                    prefs.gray_background = value;
+                }
                 _ => {}
             }
         }
@@ -181,8 +192,13 @@ impl Preferences {
         };
         let result = writeln!(
             file,
-            "cells={}\ncards={}\nstyle={}\ngray_cells={}\nscale_to_usage={}",
-            self.cells, self.cards, style, self.gray_cells, self.scale_to_usage
+            "cells={}\ncards={}\nstyle={}\ngray_cells={}\nscale_to_usage={}\ngray_background={}",
+            self.cells,
+            self.cards,
+            style,
+            self.gray_cells,
+            self.scale_to_usage,
+            self.gray_background
         );
         drop(file);
         let result = result.and_then(|_| fs::rename(&pending, path));
@@ -244,6 +260,18 @@ impl Preferences {
             return false;
         }
         self.scale_to_usage = scale;
+        true
+    }
+
+    pub fn gray_background(self) -> bool {
+        self.gray_background
+    }
+
+    pub fn set_gray_background(&mut self, gray: bool) -> bool {
+        if self.gray_background == gray {
+            return false;
+        }
+        self.gray_background = gray;
         true
     }
 }
@@ -342,7 +370,7 @@ pub fn dialog(
     let dismiss = dispatch.clone();
     let app_icon = app_icon.cloned();
     let panel_height = match page {
-        Page::Basic => 500.,
+        Page::Basic => 550.,
         Page::About => 600.,
     };
     let content = match page {
@@ -360,7 +388,8 @@ pub fn dialog(
                         .flex_col()
                         .child(style_row(prefs.cell_style(), &dispatch))
                         .child(gray_row(prefs.gray_cells(), &dispatch))
-                        .child(usage_row(prefs.scale_to_usage(), &dispatch)),
+                        .child(usage_row(prefs.scale_to_usage(), &dispatch))
+                        .child(background_row(prefs.gray_background(), &dispatch)),
                 ),
             ))
             .child(section(
@@ -898,6 +927,20 @@ fn usage_row(enabled: bool, dispatch: &Dispatch) -> impl IntoElement {
             Action::SetScaleToUsage,
             dispatch,
         ),
+        false,
+    )
+}
+
+fn background_row(enabled: bool, dispatch: &Dispatch) -> impl IntoElement {
+    setting_row(
+        "Gray background",
+        Some("Use the same light gray as the metric cards behind the cells."),
+        switch(
+            "settings-background-toggle",
+            enabled,
+            Action::SetGrayBackground,
+            dispatch,
+        ),
         true,
     )
 }
@@ -1194,6 +1237,7 @@ mod tests {
             style: CellStyle::Cells,
             gray_cells: true,
             scale_to_usage: true,
+            gray_background: true,
         }
         .save(&path)
         .unwrap();
@@ -1203,6 +1247,7 @@ mod tests {
             style: CellStyle::Default,
             gray_cells: false,
             scale_to_usage: false,
+            gray_background: false,
         };
         latest.save(&path).unwrap();
         assert_eq!(Preferences::load(&path), latest);
@@ -1251,5 +1296,17 @@ mod tests {
         assert!(!prefs.set_scale_to_usage(false));
         assert!(prefs.set_scale_to_usage(true));
         assert!(prefs.scale_to_usage());
+    }
+
+    #[test]
+    fn gray_background_defaults_off_and_persists() {
+        assert!(!Preferences::default().gray_background());
+        assert!(!Preferences::parse("gray_background=false\n").gray_background());
+        assert!(Preferences::parse("gray_background=true\n").gray_background());
+        assert!(!Preferences::parse("gray_background=bogus\n").gray_background());
+        let mut prefs = Preferences::default();
+        assert!(!prefs.set_gray_background(false));
+        assert!(prefs.set_gray_background(true));
+        assert!(prefs.gray_background());
     }
 }

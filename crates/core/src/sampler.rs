@@ -10,6 +10,9 @@ use crate::metric::{CellItem, MetricKind};
 /// Maximum number of items kept per metric in a snapshot; the layout drops
 /// whatever does not fit on screen anyway.
 const MAX_ITEMS_PER_METRIC: usize = 64;
+/// Include a process once it uses this much of a single core. A fixed share
+/// of the whole machine hid most low-usage processes on many-core systems.
+const CPU_ITEM_MIN_CORE_PERCENT: f64 = 0.1;
 
 /// Detailed information about one process, collected with the process
 /// refresh. The detailed cell view reads this instead of re-querying the OS.
@@ -218,13 +221,14 @@ impl Sampler {
             for (pid, process) in self.system.processes() {
                 let name = process_name(*pid, process);
                 let id = pid_key(*pid);
-                let cpu = process.cpu_usage().max(0.0) as f64 / cores;
+                let cpu_core = process.cpu_usage().max(0.0) as f64;
+                let cpu = cpu_core / cores;
                 let memory = process.memory() as f64;
                 let usage = process.disk_usage();
                 let read = usage.read_bytes as f64 / process_elapsed;
                 let written = usage.written_bytes as f64 / process_elapsed;
 
-                if cpu > 0.05 {
+                if cpu_core > CPU_ITEM_MIN_CORE_PERCENT {
                     cpu_items.push(CellItem {
                         id: id.clone(),
                         label: name.clone(),

@@ -43,6 +43,7 @@ CMND 是一个用 Rust 和 GPUI 编写的轻量系统活动监视器。它把进
 - **Cell style**：`Default Style` / `Cell Style`。
 - **Gray cells**：关闭彩色细胞，使用浅灰色；默认关闭。
 - **Scale cells to usage**：按当前指标总占用率缩放细胞区域；默认关闭。
+- **Gray background**：在细胞后方显示与指标卡片相同的浅灰色背景；默认关闭。
 
 ## 如何得到这些数据
 

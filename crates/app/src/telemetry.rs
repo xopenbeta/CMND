@@ -27,6 +27,7 @@ pub const SET_INTERVAL: u32 = 15;
 pub const FEEDBACK: u32 = 16;
 pub const UPDATE_AVAILABLE: u32 = 17;
 pub const UPDATE_CLICK: u32 = 18;
+pub const SET_GRAY_BACKGROUND: u32 = 19;
 
 /// A background handle that queues events for the HTTP worker.
 pub struct Telemetry {
