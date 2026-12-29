@@ -424,28 +424,6 @@ fn clip_polygon_into(polygon: &[Point], a: f32, b: f32, c: f32, output: &mut Vec
     }
 }
 
-/// Clip every site with its own seam inset. A per-cell inset allows small
-/// cells to keep a smaller seam instead of forcing the whole diagram to lose
-/// its gaps.
-fn power_cells_with_gaps(sites: &[Site], region: &[Point], gaps: &[f32]) -> Vec<Vec<Point>> {
-    let capacity = region.len() + sites.len() + 2;
-    let mut polygon = Vec::with_capacity(capacity);
-    let mut scratch = Vec::with_capacity(capacity);
-    let mut cells = Vec::with_capacity(sites.len());
-    for index in 0..sites.len() {
-        compute_power_cell(
-            sites,
-            index,
-            region,
-            gaps[index],
-            &mut polygon,
-            &mut scratch,
-        );
-        cells.push(polygon.clone());
-    }
-    cells
-}
-
 /// Smallest distance from a site to any neighboring power bisector. This is
 /// the room available before its own seam inset would close the cell. Unlike
 /// an inradius of the clipped polygon it does not count the outer cell-area
@@ -469,40 +447,32 @@ fn neighbor_clearance(sites: &[Site], index: usize) -> f32 {
     clearance
 }
 
-/// Build the diagram without seams first, then inset every cell by a seam
-/// it can tolerate. This keeps the full `CELL_GAP` between ordinary cells,
-/// shrinks it for very small cells, and avoids the old all-or-nothing
-/// fallback that removed every seam at once.
-fn adaptive_gap_cells(sites: &[Site], region: &[Point]) -> Option<Vec<Vec<Point>>> {
+/// Build the diagram without seams first, then cut one uniform seam through
+/// the whole layout. The seam is the largest value that still fits every
+/// cell (capped at `CELL_GAP`), so all neighboring cells get the same gap
+/// instead of a mix of wide and hairline seams.
+fn uniform_gap_cells(sites: &[Site], region: &[Point]) -> Option<Vec<Vec<Point>>> {
     let base = power_cells(sites, region, 0.0);
     if !all_cells_are_drawable(&base) {
         return None;
     }
 
-    // Leave material between the new edge and the site after the inset.
-    // A single site has no bisectors, so its seam value does not matter.
-    let mut gaps = Vec::with_capacity(sites.len());
-    for index in 0..sites.len() {
-        let clearance = neighbor_clearance(sites, index);
-        if clearance <= 0.0 {
-            return None;
-        }
-        let gap = if clearance.is_finite() {
-            (clearance * 0.5).min(CELL_GAP)
-        } else {
-            CELL_GAP
-        };
-        gaps.push(gap);
+    let clearance = (0..sites.len())
+        .map(|index| neighbor_clearance(sites, index))
+        .fold(f32::INFINITY, f32::min);
+    if clearance <= 0.0 {
+        return None;
     }
+    let gap = if clearance.is_finite() {
+        (clearance * 1.5).min(CELL_GAP)
+    } else {
+        CELL_GAP
+    };
 
-    // The first scale should already work, but stepping it down keeps the
-    // fallback robust if a rounded or near-degenerate cell needs less room.
+    // The first pass should fit; stepping the one shared gap down keeps the
+    // fallback robust for a rounded or near-degenerate cell.
     for scale in [1.0f32, 0.75, 0.5, 0.25, 0.125] {
-        if gaps.iter().all(|gap| *gap * scale <= 0.0) {
-            break;
-        }
-        let scaled: Vec<f32> = gaps.iter().map(|gap| gap * scale).collect();
-        let polygons = power_cells_with_gaps(sites, region, &scaled);
+        let polygons = power_cells(sites, region, gap * scale);
         if all_cells_are_drawable(&polygons) {
             return Some(polygons);
         }
@@ -515,7 +485,7 @@ fn adaptive_gap_cells(sites: &[Site], region: &[Point]) -> Option<Vec<Vec<Point>
 /// Voronoi diagram and then nudge coincident sites apart. Only after that
 /// does the layout fall back to smaller global seams.
 fn settled_polygons(sites: &[Site], region: &[Point]) -> Vec<Vec<Point>> {
-    if let Some(polygons) = adaptive_gap_cells(sites, region) {
+    if let Some(polygons) = uniform_gap_cells(sites, region) {
         return polygons;
     }
 
@@ -526,14 +496,14 @@ fn settled_polygons(sites: &[Site], region: &[Point]) -> Vec<Vec<Point>> {
             ..*site
         })
         .collect();
-    if let Some(polygons) = adaptive_gap_cells(&flat, region) {
+    if let Some(polygons) = uniform_gap_cells(&flat, region) {
         return polygons;
     }
 
     let (min_x, max_x, min_y, max_y) = region_bounds(region);
     let mut repaired = flat;
     separate_sites(&mut repaired, (min_x, max_x, min_y, max_y));
-    if let Some(polygons) = adaptive_gap_cells(&repaired, region) {
+    if let Some(polygons) = uniform_gap_cells(&repaired, region) {
         return polygons;
     }
 
