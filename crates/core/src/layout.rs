@@ -90,6 +90,11 @@ pub fn layout_cells(items: &[CellItem], width: f32, height: f32) -> Vec<Cell> {
     let anchors = top_anchors(&items, &targets, &region);
     let mut sites = initial_sites(&items, &targets, &region);
     relax(&mut sites, &region, &targets, &anchors);
+    let (min_x, max_x, min_y, max_y) = region_bounds(&region);
+    for site in &mut sites {
+        site.x = site.x.clamp(min_x, max_x);
+        site.y = site.y.clamp(min_y, max_y);
+    }
     let polygons = settled_polygons(&sites, &region);
 
     let mut cells = Vec::with_capacity(items.len());
@@ -419,15 +424,99 @@ fn clip_polygon_into(polygon: &[Point], a: f32, b: f32, c: f32, output: &mut Vec
     }
 }
 
-/// Final cells should be a tessellation. If numerical weight relaxation
-/// leaves a site with an empty cell, first shrink the seam, then fall back
-/// to an unweighted Voronoi diagram so every item still has a pebble.
-fn settled_polygons(sites: &[Site], region: &[Point]) -> Vec<Vec<Point>> {
-    for gap in [CELL_GAP, CELL_GAP * 0.5, 0.0] {
-        let polygons = power_cells(sites, region, gap);
-        if all_cells_are_drawable(&polygons) {
-            return polygons;
+/// Clip every site with its own seam inset. A per-cell inset allows small
+/// cells to keep a smaller seam instead of forcing the whole diagram to lose
+/// its gaps.
+fn power_cells_with_gaps(sites: &[Site], region: &[Point], gaps: &[f32]) -> Vec<Vec<Point>> {
+    let capacity = region.len() + sites.len() + 2;
+    let mut polygon = Vec::with_capacity(capacity);
+    let mut scratch = Vec::with_capacity(capacity);
+    let mut cells = Vec::with_capacity(sites.len());
+    for index in 0..sites.len() {
+        compute_power_cell(
+            sites,
+            index,
+            region,
+            gaps[index],
+            &mut polygon,
+            &mut scratch,
+        );
+        cells.push(polygon.clone());
+    }
+    cells
+}
+
+/// Smallest distance from a site to any neighboring power bisector. This is
+/// the room available before its own seam inset would close the cell. Unlike
+/// an inradius of the clipped polygon it does not count the outer cell-area
+/// border, because the seam inset is only applied between neighboring cells.
+fn neighbor_clearance(sites: &[Site], index: usize) -> f32 {
+    let site = sites[index];
+    let mut clearance = f32::INFINITY;
+    for (other_index, other) in sites.iter().enumerate() {
+        if other_index == index {
+            continue;
         }
+        let dx = other.x - site.x;
+        let dy = other.y - site.y;
+        let distance = (dx * dx + dy * dy).sqrt();
+        if distance < 1e-6 {
+            return 0.0;
+        }
+        let boundary = (distance * distance + site.weight - other.weight) / distance;
+        clearance = clearance.min(boundary);
+    }
+    clearance
+}
+
+/// Build the diagram without seams first, then inset every cell by a seam
+/// it can tolerate. This keeps the full `CELL_GAP` between ordinary cells,
+/// shrinks it for very small cells, and avoids the old all-or-nothing
+/// fallback that removed every seam at once.
+fn adaptive_gap_cells(sites: &[Site], region: &[Point]) -> Option<Vec<Vec<Point>>> {
+    let base = power_cells(sites, region, 0.0);
+    if !all_cells_are_drawable(&base) {
+        return None;
+    }
+
+    // Leave material between the new edge and the site after the inset.
+    // A single site has no bisectors, so its seam value does not matter.
+    let mut gaps = Vec::with_capacity(sites.len());
+    for index in 0..sites.len() {
+        let clearance = neighbor_clearance(sites, index);
+        if clearance <= 0.0 {
+            return None;
+        }
+        let gap = if clearance.is_finite() {
+            (clearance * 0.5).min(CELL_GAP)
+        } else {
+            CELL_GAP
+        };
+        gaps.push(gap);
+    }
+
+    // The first scale should already work, but stepping it down keeps the
+    // fallback robust if a rounded or near-degenerate cell needs less room.
+    for scale in [1.0f32, 0.75, 0.5, 0.25, 0.125] {
+        if gaps.iter().all(|gap| *gap * scale <= 0.0) {
+            break;
+        }
+        let scaled: Vec<f32> = gaps.iter().map(|gap| gap * scale).collect();
+        let polygons = power_cells_with_gaps(sites, region, &scaled);
+        if all_cells_are_drawable(&polygons) {
+            return Some(polygons);
+        }
+    }
+    None
+}
+
+/// Final cells should be a tessellation. If the power diagram with the
+/// requested seam leaves a site with an empty cell, first try an unweighted
+/// Voronoi diagram and then nudge coincident sites apart. Only after that
+/// does the layout fall back to smaller global seams.
+fn settled_polygons(sites: &[Site], region: &[Point]) -> Vec<Vec<Point>> {
+    if let Some(polygons) = adaptive_gap_cells(sites, region) {
+        return polygons;
     }
 
     let flat: Vec<Site> = sites
@@ -437,9 +526,23 @@ fn settled_polygons(sites: &[Site], region: &[Point]) -> Vec<Vec<Point>> {
             ..*site
         })
         .collect();
+    if let Some(polygons) = adaptive_gap_cells(&flat, region) {
+        return polygons;
+    }
+
+    let (min_x, max_x, min_y, max_y) = region_bounds(region);
+    let mut repaired = flat;
+    separate_sites(&mut repaired, (min_x, max_x, min_y, max_y));
+    if let Some(polygons) = adaptive_gap_cells(&repaired, region) {
+        return polygons;
+    }
+
+    // Last resort for a region too small to fit every cell with the full
+    // seam. Stay positive: a crowded cell that cannot fit is better dropped
+    // by the caller than turning the entire diagram into a gapless mosaic.
     let mut last = Vec::new();
-    for gap in [CELL_GAP, 0.0] {
-        let polygons = power_cells(&flat, region, gap);
+    for gap in [CELL_GAP, CELL_GAP * 0.5, CELL_GAP * 0.25, CELL_GAP * 0.125] {
+        let polygons = power_cells(&repaired, region, gap);
         if all_cells_are_drawable(&polygons) {
             return polygons;
         }
@@ -972,6 +1075,99 @@ mod tests {
         // Soft bias, not a hard row assignment: the largest and smallest
         // cells may still share a horizontal band, but sizes trend upward.
         assert!(cells.len() == 18);
+    }
+
+    fn point_segment_distance(point: Point, a: Point, b: Point) -> f32 {
+        let dx = b[0] - a[0];
+        let dy = b[1] - a[1];
+        let length_squared = dx * dx + dy * dy;
+        let t = if length_squared > 0.0 {
+            (((point[0] - a[0]) * dx + (point[1] - a[1]) * dy) / length_squared).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let nearest = [a[0] + dx * t, a[1] + dy * t];
+        ((point[0] - nearest[0]).powi(2) + (point[1] - nearest[1]).powi(2)).sqrt()
+    }
+
+    fn minimum_seam(cells: &[Cell]) -> f32 {
+        let mut seam = f32::INFINITY;
+        for (index, a) in cells.iter().enumerate() {
+            for b in cells.iter().skip(index + 1) {
+                for &offset in &a.outline {
+                    let point = [a.center_x + offset[0], a.center_y + offset[1]];
+                    for edge in 0..b.outline.len() {
+                        let p = b.outline[edge];
+                        let q = b.outline[(edge + 1) % b.outline.len()];
+                        seam = seam.min(point_segment_distance(
+                            point,
+                            [b.center_x + p[0], b.center_y + p[1]],
+                            [b.center_x + q[0], b.center_y + q[1]],
+                        ));
+                    }
+                }
+                for &offset in &b.outline {
+                    let point = [b.center_x + offset[0], b.center_y + offset[1]];
+                    for edge in 0..a.outline.len() {
+                        let p = a.outline[edge];
+                        let q = a.outline[(edge + 1) % a.outline.len()];
+                        seam = seam.min(point_segment_distance(
+                            point,
+                            [a.center_x + p[0], a.center_y + p[1]],
+                            [a.center_x + q[0], a.center_y + q[1]],
+                        ));
+                    }
+                }
+            }
+        }
+        seam
+    }
+
+    #[test]
+    fn dense_skewed_layout_keeps_positive_seams() {
+        // This set previously hit the global zero-seam fallback: many tiny
+        // values plus a few large ones left sites close enough that the
+        // full cell gap could not be applied, and the whole diagram lost
+        // every seam at once.
+        let values = [
+            ("pid:74392:0", 177.545438),
+            ("pid:64747:1", 0.019238852),
+            ("pid:66652:2", 0.179456001),
+            ("pid:62162:3", 0.964494117),
+            ("pid:80109:4", 0.264725045),
+            ("pid:60469:5", 0.232281295),
+            ("pid:56859:6", 4.973317881),
+            ("pid:15737:7", 0.077251277),
+            ("pid:78752:8", 1.768655006),
+            ("pid:20865:9", 282.664374113),
+            ("pid:24479:10", 0.270159469),
+            ("pid:40496:11", 0.166604064),
+            ("pid:50978:12", 0.048890957),
+            ("pid:63948:13", 0.010008968),
+            ("pid:46793:14", 0.782440386),
+            ("pid:26251:15", 2.957773781),
+            ("pid:48617:16", 0.010247606),
+            ("pid:69548:17", 0.210126874),
+            ("pid:66772:18", 0.304637256),
+            ("pid:6324:19", 0.010261309),
+            ("pid:85984:20", 0.056215068),
+            ("pid:64700:21", 0.152834157),
+            ("pid:58039:22", 0.134353433),
+            ("pid:29089:23", 0.303582547),
+            ("pid:24374:24", 1.192337199),
+            ("pid:34111:25", 0.064382454),
+            ("pid:25008:26", 3.139631576),
+            ("pid:59301:27", 0.421922471),
+            ("pid:49551:28", 0.079116181),
+            ("pid:61108:29", 1.171279994),
+            ("pid:35120:30", 0.068555073),
+            ("pid:63874:31", 1.492582188),
+            ("pid:63315:32", 3.565467515),
+        ];
+        let cells = layout_cells(&items(&values), 535.288, 317.782);
+        assert!(cells.len() >= 32);
+        let seam = minimum_seam(&cells);
+        assert!(seam > 0.1, "dense layout lost its seams: min gap {seam}");
     }
 
     #[test]
