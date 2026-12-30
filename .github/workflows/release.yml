@@ -1,0 +1,186 @@
+name: Release desktop app
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read and validate project version
+        id: read
+        shell: bash
+        run: |
+          VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          if [[ -z "$VERSION" ]]; then
+            echo "Could not read workspace version" >&2
+            exit 1
+          fi
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
+            TAG_VERSION="${GITHUB_REF_NAME#v}"
+            if [[ "$TAG_VERSION" != "$VERSION" ]]; then
+              echo "Tag ${GITHUB_REF_NAME} does not match Cargo version ${VERSION}" >&2
+              exit 1
+            fi
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test core
+        run: cargo test -p cmnd-core
+
+  macos:
+    needs: [version, test]
+    runs-on: macos-15-intel
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin, aarch64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build both release targets
+        shell: bash
+        run: |
+          cargo build --release -p cmnd --target x86_64-apple-darwin \
+            --features gpui_platform/runtime_shaders
+          cargo build --release -p cmnd --target aarch64-apple-darwin \
+            --features gpui_platform/runtime_shaders
+
+      - name: Package app
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: ./scripts/package-macos.sh "$VERSION"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CMND-macos-universal
+          path: |
+            dist/CMND.app
+            dist/CMND-*.zip
+            dist/SHA256SUMS.txt
+
+  windows:
+    needs: [version, test]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build release binary
+        run: cargo build --release -p cmnd
+
+      - name: Package Windows build
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          $name = "CMND-v$env:VERSION-windows-x86_64"
+          $folder = "dist/$name"
+          New-Item -ItemType Directory -Force -Path $folder | Out-Null
+          Copy-Item "target/release/cmnd.exe" "$folder/cmnd.exe"
+          Copy-Item -Path README.md, LICENSE -Destination $folder
+          Compress-Archive -Path $folder -DestinationPath "dist/$name.zip" -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CMND-windows-x86_64
+          path: dist/CMND-*-windows-x86_64.zip
+
+  linux:
+    needs: [version, test]
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config \
+            libfontconfig-dev libwayland-dev libxkbcommon-dev \
+            libxcb1-dev libx11-xcb-dev libxkbcommon-x11-dev libvulkan1
+
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build release binary
+        run: cargo build --release -p cmnd
+
+      - name: Package Linux build
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          NAME="CMND-v${VERSION}-linux-x86_64"
+          mkdir -p "dist/${NAME}"
+          cp target/release/cmnd "dist/${NAME}/"
+          cp README.md LICENSE "dist/${NAME}/"
+          tar -czf "dist/${NAME}.tar.gz" -C dist "${NAME}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CMND-linux-x86_64
+          path: dist/CMND-*-linux-x86_64.tar.gz
+
+  release:
+    needs: [test, macos, windows, linux]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: CMND-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Collect release files and generate checksums
+        shell: bash
+        run: |
+          mkdir -p assets
+          find release-assets -type f \( \
+            -name 'CMND-v*-macos-universal.zip' -o \
+            -name 'CMND-v*-windows-x86_64.zip' -o \
+            -name 'CMND-v*-linux-x86_64.tar.gz' \
+          \) -exec cp {} assets/ \;
+          cd assets
+          sha256sum CMND-v*-macos-universal.zip \
+            CMND-v*-windows-x86_64.zip \
+            CMND-v*-linux-x86_64.tar.gz > SHA256SUMS.txt
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            assets/CMND-v*-macos-universal.zip
+            assets/CMND-v*-windows-x86_64.zip
+            assets/CMND-v*-linux-x86_64.tar.gz
+            assets/SHA256SUMS.txt
+          generate_release_notes: true
+          overwrite_files: true
