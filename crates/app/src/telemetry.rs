@@ -13,7 +13,8 @@ use serde_json::{json, Value};
 use crate::settings::Preferences;
 
 const DEFAULT_STATISTIC_URL: &str = "https://daji.chat/api/statistic";
-const APP_ID: u32 = 4;
+const APP_ID: u32 = 4; // 已弃用，仅为兼容旧后端；实际用 APP_NAME
+const APP_NAME: &str = "cmnd-macos";
 
 pub const APP_OPEN: u32 = 1;
 pub const SWITCH_METRIC: u32 = 8;
@@ -93,6 +94,7 @@ fn payload(device_id: &str, operation: u32, extra: Option<&Value>) -> Value {
         "operation": operation,
         "os": os_code(),
         "app": APP_ID,
+        "appname": APP_NAME,
         "version": env!("CARGO_PKG_VERSION"),
         "extra": extra.map(Value::to_string).unwrap_or_default(),
     })
