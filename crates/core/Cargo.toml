@@ -1,0 +1,10 @@
+[package]
+name = "cmnd-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+sysinfo = { version = "0.38", default-features = false, features = ["system", "network", "disk", "multithread", "user"] }
+
+[dev-dependencies]
