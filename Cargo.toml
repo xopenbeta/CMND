@@ -4,7 +4,7 @@ members = ["crates/core", "crates/app"]
 
 [workspace.package]
 edition = "2021"
-version = "0.1.6"
+version = "0.1.7"
 license = "GPL-3.0-only"
 
 # Make `cargo run` suitable for actually monitoring the system instead of
