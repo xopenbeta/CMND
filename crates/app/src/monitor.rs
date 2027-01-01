@@ -3955,11 +3955,21 @@ mod tests {
             assert!(state.read_with(&cx, |state, _| state.preferences.scale_to_usage()));
             click(&mut cx, "settings-usage-toggle");
             assert!(!state.read_with(&cx, |state, _| state.preferences.scale_to_usage()));
-            assert!(!state.read_with(&cx, |state, _| state.preferences.gray_background()));
+            let platform_default = cfg!(target_os = "windows");
+            assert_eq!(
+                state.read_with(&cx, |state, _| state.preferences.gray_background()),
+                platform_default
+            );
             click(&mut cx, "settings-background-toggle");
-            assert!(state.read_with(&cx, |state, _| state.preferences.gray_background()));
+            assert_eq!(
+                state.read_with(&cx, |state, _| state.preferences.gray_background()),
+                !platform_default
+            );
             click(&mut cx, "settings-background-toggle");
-            assert!(!state.read_with(&cx, |state, _| state.preferences.gray_background()));
+            assert_eq!(
+                state.read_with(&cx, |state, _| state.preferences.gray_background()),
+                platform_default
+            );
             click(&mut cx, "settings-Cells-2");
             click(&mut cx, "settings-Cards-10");
             state.read_with(&cx, |state, _| {

@@ -93,7 +93,7 @@ impl Default for Preferences {
             style: CellStyle::Default,
             gray_cells: false,
             scale_to_usage: false,
-            gray_background: false,
+            gray_background: cfg!(target_os = "windows"),
             kill_entire_app: false,
         }
     }
@@ -1358,14 +1358,19 @@ mod tests {
     }
 
     #[test]
-    fn gray_background_defaults_off_and_persists() {
-        assert!(!Preferences::default().gray_background());
+    fn gray_background_defaults_platform_specific_and_persists() {
+        let platform_default = cfg!(target_os = "windows");
+        assert_eq!(Preferences::default().gray_background(), platform_default);
         assert!(!Preferences::parse("gray_background=false\n").gray_background());
         assert!(Preferences::parse("gray_background=true\n").gray_background());
-        assert!(!Preferences::parse("gray_background=bogus\n").gray_background());
+        assert_eq!(
+            Preferences::parse("gray_background=bogus\n").gray_background(),
+            platform_default
+        );
         let mut prefs = Preferences::default();
-        assert!(!prefs.set_gray_background(false));
-        assert!(prefs.set_gray_background(true));
-        assert!(prefs.gray_background());
+        assert!(prefs.set_gray_background(!platform_default));
+        assert_eq!(prefs.gray_background(), !platform_default);
+        assert!(prefs.set_gray_background(platform_default));
+        assert_eq!(prefs.gray_background(), platform_default);
     }
 }

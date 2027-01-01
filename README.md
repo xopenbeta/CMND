@@ -43,7 +43,7 @@ Prebuilt packages are available on [GitHub Releases](https://github.com/xopenbet
 - **Cell style**: `Default Style` / `Cell Style`.
 - **Gray cells**: use light gray cells instead of the colorful palette; off by default.
 - **Scale cells to usage**: scale the cell area by the current metric's total usage; off by default.
-- **Gray background**: show the same light gray as the metric cards behind the cells; off by default.
+- **Gray background**: show the same light gray as the metric cards behind the cells; on by default on Windows, off elsewhere.
 - **Kill entire app**: end the top-level app and its child processes instead of only the selected process; off by default.
 
 The `About` page shows the app icon, version, license, a `Contact` section with Discord and QQ, and a separate `About User` project list. Each item displays a project name and description, and the whole row opens the project page without showing a raw URL.
